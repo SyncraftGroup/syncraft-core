@@ -171,17 +171,17 @@ impl Version {
             .downloads
             .as_ref()
             .and_then(|d| d.get("client"))
-            .and_then(|a| {
+            .map(|a| {
                 let url = a
                     .url
                     .clone()
                     .and_then(|url| Sources::urls(ResourceKind::Data { url }, &source).ok());
-                Some(ResolvedFile {
-                    url: url,
+                ResolvedFile {
+                    url,
                     path: paths.version_jar(),
                     sha1: a.sha1.clone(),
                     size: a.size,
-                })
+                }
             });
 
         let mut assets = Assets {
@@ -197,7 +197,7 @@ impl Version {
             // todo: for older versions 'path' is needed
             // todo: pre-1.6?
             let mut assets_files = Vec::new();
-            for (_path, object) in &asset_index.objects {
+            for object in asset_index.objects.values() {
                 let sha1 = &object.hash;
                 let identifier = &sha1[..2];
                 assets_files.push(ResolvedFile {
@@ -216,7 +216,7 @@ impl Version {
             assets.files = assets_files;
             assets.id = asset_index_meta.id.clone().unwrap_or("assets".into());
             asset_index
-                .temp(&&paths.asset_indexes_json(&assets.id))
+                .temp(&paths.asset_indexes_json(&assets.id))
                 .await?;
         }
 
@@ -233,7 +233,7 @@ impl Version {
             if !lib.rules.allowed(&ctx) {
                 continue;
             }
-            match TypedLibrary::resolve(lib, &ctx, &paths)? {
+            match TypedLibrary::resolve(lib, &ctx, paths)? {
                 TypedLibrary::NativeJar(native_jar) => {
                     native_jars.insert(native_jar.name.key(), native_jar);
                 }

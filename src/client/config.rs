@@ -54,6 +54,11 @@ pub struct ClientConfig {
     /// Override the parallel download count suggested by the server.
     #[serde(default)]
     pub download_concurrency: Option<usize>,
+    /// Optional proxy for the downloader (`http://`, `https://`, `socks5://`,
+    /// `socks5h://`). `None` or an empty string respects the system/environment
+    /// proxy configuration.
+    #[serde(default)]
+    pub proxy: Option<String>,
     #[serde(default)]
     pub account: Option<Account>,
     #[serde(default)]
@@ -67,6 +72,14 @@ static CLIENT_CONFIG: OnceLock<ClientConfigManager> = OnceLock::new();
 
 pub fn client_config() -> &'static ClientConfigManager {
     CLIENT_CONFIG.get().expect("client config not initialized")
+}
+
+/// Returns the client config when it has been initialised.
+///
+/// Library and CLI users may call download helpers before initialising a client
+/// config; in that case there is simply no proxy override.
+pub fn client_config_opt() -> Option<&'static ClientConfigManager> {
+    CLIENT_CONFIG.get()
 }
 
 pub fn init_client_config(path: impl Into<PathBuf>) {

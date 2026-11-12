@@ -17,6 +17,8 @@ pub mod platform;
 pub mod progress;
 pub mod version;
 
+pub use progress::{ChannelProgress, ProgressEvent};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("(network) {0}")]
@@ -31,6 +33,16 @@ pub enum Error {
     Zip(#[from] zip::result::ZipError),
     #[error("(ui) {0}")]
     UI(#[from] console_info::Error),
+    /// The server is rate-limiting us; `Retry-After` is honoured when present.
+    #[error("(rate limited) server asked us to retry later")]
+    RateLimited(Option<std::time::Duration>),
+    /// A range request was answered with a full body, so the download must
+    /// fall back to a single stream.
+    #[error("(download) server does not support range requests")]
+    RangeUnsupported,
+    /// A source stopped sending data (or became too slow) and was abandoned.
+    #[error("(download) source stalled: {0}")]
+    Stalled(String),
     #[error("(other) {0}")]
     Other(String),
 }

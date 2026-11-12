@@ -66,10 +66,8 @@ impl RuleAllowed for Rule {
             && !os_rule.allowed(ctx)
         {
             false
-        } else if !self.features.allowed(ctx) {
-            false
         } else {
-            true
+            self.features.allowed(ctx)
         }
     }
 }
@@ -158,10 +156,10 @@ impl LibraryMeta {
         }
         let artifact = self.downloads.as_ref().and_then(|d| d.artifact.as_ref())?;
         let artifact_url = artifact.url.as_ref()?;
-        if let Some(path) = &artifact.path {
-            if let Some(base) = artifact_url.strip_suffix(path) {
-                return Some(base.trim_end_matches('/').into());
-            }
+        if let Some(path) = &artifact.path
+            && let Some(base) = artifact_url.strip_suffix(path)
+        {
+            return Some(base.trim_end_matches('/').into());
         }
         Sources::parse_url(artifact_url)
             .ok()

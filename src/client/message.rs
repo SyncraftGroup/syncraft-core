@@ -53,12 +53,12 @@ pub fn translate(key: &MessageKey) -> String {
     match key {
         MessageKey::Entrance => logo().join("\n"),
         MessageKey::ConfirmLink => msgs! {
-            En: format!("Continue to use the link above? (y/n)"),
-            Zh: format!("继续使用上面的链接？ (y/n)")
+            En: "Continue to use the link above? (y/n)".to_string(),
+            Zh: "继续使用上面的链接？ (y/n)".to_string()
         },
         MessageKey::InputLink => msgs! {
-            En: format!("Input your syncraft Link: "),
-            Zh: format!("请输入 syncraft 链接： ")
+            En: "Input your syncraft Link: ".to_string(),
+            Zh: "请输入 syncraft 链接： ".to_string()
         },
         MessageKey::Connecting(link) => msgs! {
             En: format!("Connecting to {link}..."),
@@ -76,8 +76,8 @@ pub fn translate(key: &MessageKey) -> String {
             format_reason_hint(&reason, &hint)
         }
         MessageKey::ConfirmJavaPath => msgs! {
-            En: format!("Continue to use the Java installation above? (y/n)"),
-            Zh: format!("继续使用上面的 Java ？ (y/n)")
+            En: "Continue to use the Java installation above? (y/n)".to_string(),
+            Zh: "继续使用上面的 Java ？ (y/n)".to_string()
         },
         MessageKey::SelectJava(version) => {
             let hint = version

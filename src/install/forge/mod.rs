@@ -22,6 +22,7 @@ pub enum ForgeInstallKind {
     Installer,
 }
 
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait InstallForgeExt {
     async fn install_forge(

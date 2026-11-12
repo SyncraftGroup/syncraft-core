@@ -1,12 +1,11 @@
-use std::{collections::HashMap, fs::File, path::PathBuf, str::FromStr, time::Duration};
+use std::{collections::HashMap, fs::File, path::PathBuf, str::FromStr};
 
 use syncraft_protocol::{Loader, VersionInfo};
 
 use crate::{
     Error,
     download::{
-        Sources, Tempable,
-        downloader::Downloader,
+        Tempable,
         meta::{VersionMeta, vanilla},
     },
     install::{fabric::InstallFabricExt, forge::InstallForgeExt, neoforge::InstallNeoForgeExt},
@@ -114,15 +113,9 @@ impl Installer {
         paths: &MinecraftPaths,
         progress: Option<&dyn Progress>,
     ) -> Result<(), Error> {
-        // Mirrors rate-limit aggressively; use the per-source concurrency cap
-        // unless the client explicitly asks for more parallel downloads.
-        let source = Sources::selected();
-        let concurrency = crate::client::config::client_config()
-            .get()
-            .download_concurrency
-            .unwrap_or_else(|| Sources::max_concurrency(&source))
-            .clamp(1, 16);
-        let downloader = Downloader::new(concurrency, Duration::from_secs(600), 4);
+        // Shared with the terminal flow and any library caller, so the CLI
+        // always uses the multi-source scheduler and the configured proxy.
+        let downloader = crate::download::build_downloader()?;
         downloader.ensure_all(version.files(), progress).await?;
         for native in version.natives.values() {
             Self::unzip_native(&native.file.path, paths)?;

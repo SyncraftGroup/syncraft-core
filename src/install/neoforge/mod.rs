@@ -13,6 +13,7 @@ pub enum NeoForgeInstallKind {
     Neo,
 }
 
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait InstallNeoForgeExt {
     async fn install_neoforge(

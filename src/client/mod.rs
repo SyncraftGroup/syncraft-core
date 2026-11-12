@@ -3,3 +3,4 @@ pub mod config;
 pub mod message;
 pub mod script;
 pub mod sync;
+pub mod theme;

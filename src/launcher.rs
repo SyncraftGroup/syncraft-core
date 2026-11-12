@@ -84,7 +84,7 @@ impl Launcher {
         cmd.args(&jvm_args);
         cmd.arg(main_class);
         cmd.args(&game_args);
-        cmd.current_dir(&paths.root());
+        cmd.current_dir(paths.root());
 
         if output_tx.is_some() {
             cmd.stdout(Stdio::piped());
@@ -99,7 +99,7 @@ impl Launcher {
                 std::thread::spawn(move || {
                     use std::io::{BufRead, BufReader};
                     let reader = BufReader::new(stdout);
-                    for line in reader.lines().flatten() {
+                    for line in reader.lines().map_while(std::result::Result::ok) {
                         if tx.blocking_send(line).is_err() {
                             break;
                         }
@@ -110,7 +110,7 @@ impl Launcher {
                 std::thread::spawn(move || {
                     use std::io::{BufRead, BufReader};
                     let reader = BufReader::new(stderr);
-                    for line in reader.lines().flatten() {
+                    for line in reader.lines().map_while(std::result::Result::ok) {
                         if tx.blocking_send(line).is_err() {
                             break;
                         }
@@ -159,10 +159,8 @@ impl Launcher {
         // Replace the value after standalone -cp/--class-path
         let mut i = 0;
         while i < jvm_args.len() {
-            if jvm_args[i] == "-cp" || jvm_args[i] == "--class-path" {
-                if i + 1 < jvm_args.len() {
-                    jvm_args[i + 1] = cp.to_string();
-                }
+            if (jvm_args[i] == "-cp" || jvm_args[i] == "--class-path") && i + 1 < jvm_args.len() {
+                jvm_args[i + 1] = cp.to_string();
             }
             i += 1;
         }

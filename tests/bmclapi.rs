@@ -7,12 +7,12 @@
 //! ```
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use syncraft_core::Source;
 use syncraft_core::download::{
     ResolvedFile, ResourceKind, Sources,
-    downloader::Downloader,
+    downloader::{Downloader, DownloaderConfig},
     fetch,
     meta::{AssetIndex, VersionMeta, vanilla},
 };
@@ -114,7 +114,12 @@ async fn bmclapi_parallel_library_downloads() {
         })
         .collect();
 
-    let downloader = Downloader::new(concurrency, Duration::from_secs(600), 5);
+    let downloader = Downloader::new(DownloaderConfig {
+        max_files: concurrency,
+        retry: 5,
+        ..DownloaderConfig::default()
+    })
+    .expect("build downloader");
     let start = Instant::now();
     downloader
         .ensure_all(files.iter(), None)

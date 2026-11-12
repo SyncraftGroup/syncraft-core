@@ -89,7 +89,7 @@ async fn get_account(ui: &Ui, link: &str) -> Result<Option<Account>, Error> {
                     version: 1,
                 },
                 username: email.clone(),
-                password: password,
+                password,
             };
             let login_link = format!("{link}/yggdrasil/authserver/authenticate");
             let resp = client.post(&login_link).json(&req).send().await?;
@@ -337,7 +337,7 @@ pub async fn run() -> Result<(), Error> {
     let progress = UiProgress::empty();
 
     let version = Installer::meta_vanilla(&manifest.version, &paths, Some(&progress)).await?;
-    let java = get_java(&ui, version.java_version.clone())?;
+    let java = get_java(&ui, version.java_version)?;
     let version =
         Installer::restore_or_install(&manifest.version, version, &paths, Some(&progress)).await?;
     let account = loop {

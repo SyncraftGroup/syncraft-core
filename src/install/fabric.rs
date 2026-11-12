@@ -10,6 +10,7 @@ use crate::{
     version::Version,
 };
 
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait InstallFabricExt {
     async fn install_fabric(
@@ -43,7 +44,7 @@ pub trait InstallFabricExt {
             p.spinner_done("Fabric metadata");
         }
 
-        let fabric = Version::parse(meta, &paths).await?;
+        let fabric = Version::parse(meta, paths).await?;
         // Fabric profile JSONs declare `inheritsFrom`; reject a mismatch instead
         // of installing a loader built for another Minecraft version.
         fabric.ensure_inherits_from(vanilla_version)?;

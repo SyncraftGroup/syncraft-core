@@ -6,7 +6,6 @@ pub use reporter::UiProgress;
 
 use std::{io, path::PathBuf, sync::OnceLock, time::Duration};
 
-use futures::stream::StreamExt;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha1::{Digest, Sha1};
@@ -31,14 +30,28 @@ const RATE_LIMIT_RETRIES: u32 = 4;
 pub(crate) fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .redirect(reqwest::redirect::Policy::limited(10))
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(Duration::from_secs(30))
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .expect("failed to build reqwest client")
+            .timeout(REQUEST_TIMEOUT);
+
+        // Metadata requests go through the same proxy as file downloads when
+        // the frontend configured one. Syncraft server traffic is intentionally
+        // not proxied (it is usually LAN/localhost).
+        if let Some(proxy) = crate::client::config::client_config_opt()
+            .and_then(|manager| manager.get().proxy)
+            .map(|proxy| proxy.trim().to_string())
+            .filter(|proxy| !proxy.is_empty())
+        {
+            match reqwest::Proxy::all(&proxy) {
+                Ok(proxy) => builder = builder.proxy(proxy),
+                Err(error) => eprintln!("[download] ignoring invalid proxy `{proxy}`: {error}"),
+            }
+        }
+
+        builder.build().expect("failed to build reqwest client")
     })
 }
 
@@ -107,34 +120,42 @@ pub async fn fetch_sha1(url: &str) -> Option<String> {
         .then(|| token.to_ascii_lowercase())
 }
 
+/// Builds the downloader used by the terminal flow and other library callers.
+///
+/// The configuration is shared so the CLI cannot accidentally bypass the
+/// multi-source scheduler or the configured proxy.
+pub fn build_downloader() -> Result<downloader::Downloader, Error> {
+    let client = crate::client::config::client_config_opt()
+        .map(|manager| manager.get())
+        .unwrap_or_default();
+    let source = Sources::selected();
+    let concurrency = client
+        .download_concurrency
+        .unwrap_or_else(|| Sources::max_concurrency(&source))
+        .clamp(1, 16);
+    // BMCLAPI rate-limits aggressively (~10 requests in flight), so use fewer
+    // chunks per file when it is selected.
+    let threads_per_file = match source {
+        Source::Default => 4,
+        Source::BMCLAPI => 2,
+    }
+    .min(concurrency.max(1));
+
+    downloader::Downloader::new(downloader::DownloaderConfig {
+        max_files: concurrency,
+        threads_per_file,
+        retry: 4,
+        proxy: client.proxy,
+        ..downloader::DownloaderConfig::default()
+    })
+}
+
 pub async fn download(
     file: &ResolvedFile,
     progress: Option<&dyn Progress>,
     name: &str,
 ) -> Result<(), Error> {
-    let url = file
-        .url
-        .as_ref()
-        .ok_or_else(|| Error::Other("missing file url".to_string()))?;
-    if let Some(parent) = file.path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    let response = fetch(url).await?;
-    let total_size = response.content_length().unwrap_or(0);
-    if let Some(progress) = progress {
-        progress.file_total(name, total_size);
-    }
-    let mut stream = response.bytes_stream();
-    let mut dest = tokio::fs::File::create(&file.path).await?;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
-        dest.write_all(&chunk).await?;
-        if let Some(progress) = progress {
-            progress.file_inc(name, chunk.len() as u64);
-        }
-    }
-    dest.sync_all().await?;
-    Ok(())
+    build_downloader()?.ensure_one(file, progress, name).await
 }
 
 pub enum ResourceKind {
@@ -224,13 +245,10 @@ impl Sources {
                 }.build(source)
             }
 
-            ResourceKind::VanillaMeta(..) |
-            ResourceKind::AssetIndex(..) |
-            ResourceKind::Data { .. } => {
+            ResourceKind::VanillaMeta(..) | ResourceKind::AssetIndex(..) => {
                 let url_str = match &kind {
                     ResourceKind::VanillaMeta(tag) => &tag.url,
                     ResourceKind::AssetIndex(meta) => &meta.url,
-                    ResourceKind::Data { url } => url,
                     _ => unreachable!(),
                 };
 
@@ -242,12 +260,74 @@ impl Sources {
                 }.build(source)
             }
 
-            ResourceKind::Library { ref path, repo_url } => {
-                let repo_url = repo_url.unwrap_or("https://libraries.minecraft.net".into());
+            // Client jars and other object downloads keep their original host
+            // (`piston-data.mojang.com`), which is different from the metadata
+            // host. Rewriting them to `piston-meta` would break the official
+            // source and leave BMCLAPI as the only usable mirror.
+            ResourceKind::Data { url } => {
+                let mirror = url
+                    .replace(
+                        "https://piston-data.mojang.com",
+                        "https://bmclapi2.bangbang93.com",
+                    )
+                    .replace(
+                        "https://piston-meta.mojang.com",
+                        "https://bmclapi2.bangbang93.com",
+                    )
+                    .replace(
+                        "https://launcher.mojang.com",
+                        "https://bmclapi2.bangbang93.com",
+                    )
+                    .replace(
+                        "https://launchermeta.mojang.com",
+                        "https://bmclapi2.bangbang93.com",
+                    )
+                    .replace(
+                        "https://resources.download.minecraft.net",
+                        "https://bmclapi2.bangbang93.com/assets",
+                    )
+                    .replace(
+                        "https://libraries.minecraft.net",
+                        "https://bmclapi2.bangbang93.com/maven",
+                    );
                 Urls {
+                    default: &url,
+                    bmclapi: &mirror,
+                }
+                .build(source)
+            }
+
+            ResourceKind::Library { ref path, repo_url } => {
+                let repo_url = repo_url
+                    .clone()
+                    .unwrap_or_else(|| "https://libraries.minecraft.net".into());
+                let mut urls = Urls {
                     default: &format!("{repo_url}/{path}"),
-                    bmclapi: &format!("https://bmclapi2.bangbang93.com/maven/{path}")
-                }.build(source)
+                    bmclapi: &format!("https://bmclapi2.bangbang93.com/maven/{path}"),
+                }
+                .build(source);
+
+                // Ordinary libraries are also published to Maven Central, and
+                // the Chinese Maven mirrors are usually much faster than the
+                // Mojang CDN. Third-party loader repositories and Mojang-only
+                // artefacts are not on Maven Central, so skip them.
+                let loader_repo = ["minecraftforge", "fabricmc", "neoforged", "quiltmc"]
+                    .iter()
+                    .any(|needle| repo_url.contains(needle));
+                let mojang_only = path.starts_with("com/mojang/")
+                    || path.starts_with("net/minecraft/");
+                if !loader_repo && !mojang_only {
+                    for base in [
+                        "https://maven.aliyun.com/repository/public",
+                        "https://mirrors.huaweicloud.com/repository/maven",
+                    ] {
+                        let url = format!("{base}/{path}");
+                        if !urls.contains(&url) {
+                            urls.push(url);
+                        }
+                    }
+                }
+                urls
             }
 
             ResourceKind::AssetObject { ref identifier, ref sha1 } => {
@@ -319,6 +399,13 @@ pub fn sha1_bytes(bytes: &[u8]) -> String {
 impl ResolvedFile {
     pub async fn verified(&self) -> Result<bool, io::Error> {
         if self.path.exists() {
+            // A truncated file must never be treated as installed, even when the
+            // version JSON did not provide a SHA1.
+            if let Some(size) = self.size
+                && std::fs::metadata(&self.path)?.len() != size as u64
+            {
+                return Ok(false);
+            }
             if let Some(expected) = &self.sha1 {
                 Ok(expected.eq_ignore_ascii_case(&self.sha1().await?))
             } else {
@@ -335,6 +422,7 @@ impl ResolvedFile {
     }
 }
 
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait Tempable: DeserializeOwned + Serialize + Sized + Send + Sync {
     async fn temp(&self, path: &PathBuf) -> Result<(), Error> {
@@ -360,5 +448,93 @@ pub trait Tempable: DeserializeOwned + Serialize + Sized + Send + Sync {
             s.temp(path).await?;
             Ok(s)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_libraries_have_multiple_sources() {
+        for source in [Source::Default, Source::BMCLAPI] {
+            let urls = Sources::urls(
+                ResourceKind::Library {
+                    path: "org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar".into(),
+                    repo_url: None,
+                },
+                &source,
+            )
+            .unwrap();
+            assert!(
+                urls.iter()
+                    .any(|url| url.contains("libraries.minecraft.net"))
+            );
+            assert!(urls.iter().any(|url| url.contains("bmclapi")));
+            assert!(urls.iter().any(|url| url.contains("maven.aliyun.com")));
+            assert!(
+                urls.iter()
+                    .any(|url| url.contains("mirrors.huaweicloud.com"))
+            );
+        }
+    }
+
+    #[test]
+    fn third_party_libraries_skip_maven_central() {
+        let urls = Sources::urls(
+            ResourceKind::Library {
+                path: "net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar".into(),
+                repo_url: Some("https://maven.fabricmc.net".into()),
+            },
+            &Source::Default,
+        )
+        .unwrap();
+        assert!(!urls.iter().any(|url| url.contains("maven.aliyun.com")));
+        assert!(
+            !urls
+                .iter()
+                .any(|url| url.contains("mirrors.huaweicloud.com"))
+        );
+    }
+
+    #[test]
+    fn mojang_libraries_skip_maven_central() {
+        let urls = Sources::urls(
+            ResourceKind::Library {
+                path: "com/mojang/brigadier/1.1.8/brigadier-1.1.8.jar".into(),
+                repo_url: None,
+            },
+            &Source::Default,
+        )
+        .unwrap();
+        assert!(!urls.iter().any(|url| url.contains("maven.aliyun.com")));
+    }
+
+    #[test]
+    fn assets_and_client_jar_have_official_and_mirror() {
+        let assets = Sources::urls(
+            ResourceKind::AssetObject {
+                identifier: "ab".into(),
+                sha1: "abcdef".into(),
+            },
+            &Source::Default,
+        )
+        .unwrap();
+        assert!(
+            assets
+                .iter()
+                .any(|url| url.contains("resources.download.minecraft.net"))
+        );
+        assert!(assets.iter().any(|url| url.contains("bmclapi")));
+
+        let jar = Sources::urls(
+            ResourceKind::Data {
+                url: "https://piston-data.mojang.com/v1/objects/abc/client.jar".into(),
+            },
+            &Source::Default,
+        )
+        .unwrap();
+        assert!(jar.iter().any(|url| url.contains("piston-data.mojang.com")));
+        assert!(jar.iter().any(|url| url.contains("bmclapi")));
     }
 }

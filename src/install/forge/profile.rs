@@ -27,7 +27,7 @@ pub struct InstallProfile {
 impl InstallProfile {
     pub fn parse(
         meta: InstallProfileMeta,
-        forge_dir: &PathBuf,
+        forge_dir: &Path,
         paths: &MinecraftPaths,
     ) -> Result<Self, Error> {
         let vars = Self::build_vars(&meta, forge_dir, paths);
@@ -52,7 +52,7 @@ impl InstallProfile {
 
     fn build_vars(
         meta: &InstallProfileMeta,
-        forge_dir: &PathBuf,
+        forge_dir: &Path,
         paths: &MinecraftPaths,
     ) -> HashMap<String, String> {
         let mut vars: HashMap<String, String> = HashMap::new();
@@ -115,7 +115,7 @@ impl InstallProfile {
             classpath.push(paths.library_path(&cp.parse::<PackageName>()?.to_maven_path()));
         }
 
-        let args = expand_args(&meta.args, &vars, |key| format!("{{{}}}", key))
+        let args = expand_args(&meta.args, vars, |key| format!("{{{}}}", key))
             .iter()
             .map(|value| Self::expand_maven_path(value, paths))
             .collect();
@@ -123,8 +123,8 @@ impl InstallProfile {
         let mut outputs = HashMap::new();
         for (key, value) in meta.outputs {
             outputs.insert(
-                replace_vars(&key, &vars, |key| format!("{{{}}}", key)),
-                replace_vars(&value, &vars, |key| format!("{{{}}}", key)),
+                replace_vars(&key, vars, |key| format!("{{{}}}", key)),
+                replace_vars(&value, vars, |key| format!("{{{}}}", key)),
             );
         }
 

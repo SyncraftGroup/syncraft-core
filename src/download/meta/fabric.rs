@@ -16,7 +16,7 @@ impl Manifest {
             .iter()
             .find(|v| v.loader.version == loader_version)
             .cloned()
-            .and_then(|tag| Some(tag.loader))
+            .map(|tag| tag.loader)
             .ok_or(Error::Other(format!(
                 "loader version {loader_version} not found in manifest"
             )))

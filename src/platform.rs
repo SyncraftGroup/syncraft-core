@@ -32,7 +32,7 @@ pub fn current_native_classifier() -> &'static str {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
-        return "natives-linux";
+        "natives-linux"
     }
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]

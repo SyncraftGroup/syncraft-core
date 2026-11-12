@@ -181,6 +181,18 @@ pub fn cached_manifest(game_dir: &Path) -> Option<Manifest> {
     SyncState::load(&game_dir.join(STATE_FILE)).manifest
 }
 
+/// Remember the latest manifest fetched from the server.
+///
+/// This is separate from [`download_files`]: refreshing the server summary (or
+/// applying its theme) should survive a restart even when the user has not
+/// launched the game yet. The managed file set is left untouched.
+pub fn cache_manifest(game_dir: &Path, manifest: &Manifest) -> Result<(), Error> {
+    let path = game_dir.join(STATE_FILE);
+    let mut state = SyncState::load(&path);
+    state.manifest = Some(manifest.clone());
+    state.save(&path)
+}
+
 #[derive(Debug)]
 pub struct SyncPlan {
     pub to_download: HashMap<blake3::Hash, Vec<DownloadAction>>,
@@ -377,7 +389,7 @@ pub async fn download_files(
     // higher-ranked-lifetime error once the sink is a `&dyn Progress`.
     let mut pending = Vec::with_capacity(plan.to_download.len());
     for (hash, actions) in &plan.to_download {
-        pending.push(download_one(&client, base, hash, actions, progress));
+        pending.push(download_one(client, base, hash, actions, progress));
     }
 
     let mut downloads = futures::stream::iter(pending).buffer_unordered(concurrency);
@@ -556,6 +568,7 @@ mod tests {
             },
             download_concurrency: None,
             signature: None,
+            theme: None,
             files: map,
         }
     }
@@ -565,6 +578,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn caching_a_manifest_keeps_the_managed_file_set() {
+        let dir = temp_game_dir("syncraft_test_cache_manifest");
+        let state_path = dir.join(STATE_FILE);
+        let state = SyncState {
+            version_hash: "old".into(),
+            managed: std::collections::BTreeSet::from([PathBuf::from("mods/a.jar")]),
+            manifest: None,
+        };
+        state.save(&state_path).unwrap();
+
+        let mut manifest = manifest_with(vec![(PathBuf::from("mods/b.jar"), SyncMode::Strict)]);
+        manifest.version_hash = "new".into();
+        cache_manifest(&dir, &manifest).unwrap();
+
+        assert_eq!(
+            cached_manifest(&dir).map(|manifest| manifest.version_hash),
+            Some("new".into())
+        );
+        let reloaded = SyncState::load(&state_path);
+        assert_eq!(reloaded.version_hash, "old");
+        assert_eq!(
+            reloaded.managed,
+            std::collections::BTreeSet::from([PathBuf::from("mods/a.jar")])
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

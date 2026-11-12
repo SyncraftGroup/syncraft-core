@@ -72,8 +72,8 @@ pub struct RefreshRequest {
     pub selected_profile: Option<Profile>,
 }
 
-/// `PUT /api/user/profile/{uuid}/{textureType}` — parsed multipart upload.
-/// This is not a json request.
+// `PUT /api/user/profile/{uuid}/{textureType}` — parsed multipart upload.
+// This is not a json request.
 // #[derive(Debug)]
 // pub struct TextureUpload {
 //     pub skin_type: YggdrasilSkinType,
