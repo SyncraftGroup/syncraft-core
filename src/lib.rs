@@ -27,6 +27,8 @@ pub enum Error {
     IO(#[from] std::io::Error),
     #[error("(parse) {0}")]
     Parse(String),
+    #[error("(address) {0}")]
+    Address(String),
     #[error("(serialize) {0}")]
     Serialize(#[from] serde_json::Error),
     #[error("(zip) {0}")]

@@ -37,6 +37,9 @@ pub struct LaunchContext {
     pub launcher_name: String,
     pub launcher_version: String,
     pub auth_server: Option<String>,
+    /// Optional `host:port` the client should join immediately. The launcher
+    /// uses quick play on modern versions and `--server`/`--port` otherwise.
+    pub server_address: Option<String>,
 }
 
 pub struct Launcher {}
@@ -51,7 +54,15 @@ impl Launcher {
         let vars = Self::build_vars(&version, &ctx, paths)?;
 
         let mut jvm_args = expand_args(&version.jvm_args, &vars, |key| format!("${{{}}}", key));
-        let game_args = expand_args(&version.game_args, &vars, |key| format!("${{{}}}", key));
+        let mut game_args = expand_args(&version.game_args, &vars, |key| format!("${{{}}}", key));
+
+        if let Some(address) = ctx.server_address.as_deref() {
+            Self::append_server_address(
+                &mut game_args,
+                address,
+                version.supports_quick_play_multiplayer,
+            );
+        }
 
         let module_path_jars = Self::extract_module_paths(&jvm_args);
 
@@ -72,8 +83,6 @@ impl Launcher {
             let injector_path = paths.root().join("authlib-injector.jar");
             Self::ensure_authlib_injector(&injector_path).await?;
             // authlib-injector reads the API location from the agent argument.
-            // The old `-Dauthlibinjector.yggdrasilServer` property is ignored by
-            // current releases and makes the JVM abort before Minecraft starts.
             cmd.arg(format!(
                 "-javaagent:{}={}",
                 injector_path.display(),
@@ -120,6 +129,43 @@ impl Launcher {
         }
 
         Ok(child)
+    }
+
+    fn append_server_address(
+        game_args: &mut Vec<String>,
+        address: &str,
+        supports_quick_play: bool,
+    ) {
+        if game_args
+            .iter()
+            .any(|arg| arg == "--quickPlayMultiplayer" || arg == "--server")
+        {
+            return;
+        }
+
+        if supports_quick_play {
+            game_args.push("--quickPlayMultiplayer".into());
+            game_args.push(address.to_string());
+            return;
+        }
+
+        // Older clients use --server/--port. Split the IPv6 form correctly.
+        let (host, port) = if let Some(rest) = address.strip_prefix('[') {
+            match rest.split_once("]:") {
+                Some((host, port)) => (format!("[{host}]"), port),
+                None => (address.to_string(), "25565"),
+            }
+        } else {
+            match address.rsplit_once(':') {
+                Some((host, port)) if !host.contains(':') => (host.to_string(), port),
+                _ => (address.to_string(), "25565"),
+            }
+        };
+
+        game_args.push("--server".into());
+        game_args.push(host);
+        game_args.push("--port".into());
+        game_args.push(port.to_string());
     }
 
     fn extract_module_paths(jvm_args: &[String]) -> HashSet<PathBuf> {
@@ -214,7 +260,10 @@ impl Launcher {
             paths.assets_dir().to_string_lossy().into_owned(),
         );
         vars.insert("assets_index_name".into(), version.assets.id.clone());
-        vars.insert("quickPlayMultiplayer".into(), String::new());
+        vars.insert(
+            "quickPlayMultiplayer".into(),
+            ctx.server_address.clone().unwrap_or_default(),
+        );
         vars.insert("quickPlayPath".into(), String::new());
         vars.insert("quickPlayRealms".into(), String::new());
         vars.insert("quickPlaySingleplayer".into(), String::new());
@@ -292,4 +341,34 @@ impl Launcher {
 #[derive(serde::Deserialize)]
 struct AuthlibInjectorInfo {
     download_url: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Launcher;
+
+    #[test]
+    fn quick_play_is_appended_for_modern_versions() {
+        let mut args = vec![];
+        Launcher::append_server_address(&mut args, "mc.example.com:23456", true);
+        assert_eq!(args, ["--quickPlayMultiplayer", "mc.example.com:23456"]);
+    }
+
+    #[test]
+    fn legacy_versions_get_server_and_port() {
+        let mut args = vec![];
+        Launcher::append_server_address(&mut args, "mc.example.com:23456", false);
+        assert_eq!(args, ["--server", "mc.example.com", "--port", "23456"]);
+
+        let mut args = vec![];
+        Launcher::append_server_address(&mut args, "[2001:db8::1]:23456", false);
+        assert_eq!(args, ["--server", "[2001:db8::1]", "--port", "23456"]);
+    }
+
+    #[test]
+    fn an_existing_join_argument_is_not_duplicated() {
+        let mut args = vec!["--quickPlayMultiplayer".into(), "old:25565".into()];
+        Launcher::append_server_address(&mut args, "new:25565", true);
+        assert_eq!(args, ["--quickPlayMultiplayer", "old:25565"]);
+    }
 }

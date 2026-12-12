@@ -298,6 +298,8 @@ pub async fn run() -> Result<(), Error> {
     ui.echo(&translate(&MessageKey::Entrance));
 
     let link = get_link(&ui)?;
+    let endpoint = crate::client::endpoint::resolve(&link).await?;
+    let api = endpoint.api.as_str();
 
     ui.step(&translate(&MessageKey::Connecting(&link)));
 
@@ -306,8 +308,7 @@ pub async fn run() -> Result<(), Error> {
     let game_dir = std::env::current_dir()?.join(crate::config().get().game_dir);
     let cached_manifest = sync::cached_manifest(&game_dir);
 
-    let manifest = if let Ok(manifest) = sync::fetch_manifest(&link, cached_manifest.as_ref()).await
-    {
+    let manifest = if let Ok(manifest) = sync::fetch_manifest(api, cached_manifest.as_ref()).await {
         manifest
     } else {
         ui.error(&translate(&MessageKey::LinkInvalid));
@@ -326,7 +327,7 @@ pub async fn run() -> Result<(), Error> {
     {
         // Changelogs are keyed by git commit; `version_hash` is a content hash.
         ui.step(&translate(&MessageKey::UpdateLog));
-        if let Ok(updates) = sync::fetch_update_info(&link, old_commit).await {
+        if let Ok(updates) = sync::fetch_update_info(api, old_commit).await {
             for update in &updates {
                 ui.plain(&format!("  {}", update.message));
             }
@@ -341,15 +342,15 @@ pub async fn run() -> Result<(), Error> {
     let version =
         Installer::restore_or_install(&manifest.version, version, &paths, Some(&progress)).await?;
     let account = loop {
-        if let Some(account) = get_account(&ui, &link).await? {
+        if let Some(account) = get_account(&ui, api).await? {
             break account;
         }
     };
-    let account = refresh_or_reauthenticate(&ui, &link, account).await?;
+    let account = refresh_or_reauthenticate(&ui, api, account).await?;
 
     ui.step(&translate(&MessageKey::Syncing));
     let plan = sync::plan_sync(&manifest, paths.root()).await?;
-    sync::download_files(&link, &manifest, &plan, &progress).await?;
+    sync::download_files(api, &manifest, &plan, &progress).await?;
     ui.ok(&translate(&MessageKey::SyncDone));
 
     // Mark this version as applied only once the files are actually in place;
@@ -362,7 +363,7 @@ pub async fn run() -> Result<(), Error> {
     if let Account::Syncraft {
         uuid, access_token, ..
     } = &account
-        && let Err(e) = upload_skin_if_changed(&ui, &link, uuid, access_token, paths.root()).await
+        && let Err(e) = upload_skin_if_changed(&ui, api, uuid, access_token, paths.root()).await
     {
         // A failed skin upload must not prevent the game from starting.
         ui.warn(&translate(&MessageKey::SkinUploadFailed(&e.to_string())));
@@ -381,7 +382,7 @@ pub async fn run() -> Result<(), Error> {
             username.clone(),
             uuid.clone(),
             access_token.clone(),
-            Some(format!("{link}/yggdrasil")),
+            Some(endpoint.yggdrasil()),
         ),
     };
 
@@ -393,6 +394,7 @@ pub async fn run() -> Result<(), Error> {
         launcher_name: "syncraft".into(),
         launcher_version: "0.0.1".into(),
         auth_server,
+        server_address: Some(endpoint.game_address()),
     };
 
     ui.step(&translate(&MessageKey::Launching));

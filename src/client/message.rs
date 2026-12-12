@@ -1,4 +1,4 @@
-use console_info::{format_reason_hint, msgs};
+use console_info::{Localized, format_reason_hint, msgs};
 use owo_colors::OwoColorize;
 use syncraft_protocol::{Loader, VersionInfo};
 
@@ -49,9 +49,9 @@ fn logo() -> &'static [&'static str] {
     ]
 }
 
-pub fn translate(key: &MessageKey) -> String {
+pub fn translate(key: &MessageKey) -> Localized {
     match key {
-        MessageKey::Entrance => logo().join("\n"),
+        MessageKey::Entrance => logo().join("\n").into(),
         MessageKey::ConfirmLink => msgs! {
             En: "Continue to use the link above? (y/n)".to_string(),
             Zh: "继续使用上面的链接？ (y/n)".to_string()
@@ -73,7 +73,7 @@ pub fn translate(key: &MessageKey) -> String {
                 En: "Contact your server owner or try a different link.",
                 Zh: "请联系您的腐竹或尝试重新输入链接。"
             };
-            format_reason_hint(&reason, &hint)
+            format_reason_hint(&reason, &hint).into()
         }
         MessageKey::ConfirmJavaPath => msgs! {
             En: "Continue to use the Java installation above? (y/n)".to_string(),
@@ -193,7 +193,7 @@ pub fn translate(key: &MessageKey) -> String {
                 En: "The game will start without your custom skin.",
                 Zh: "游戏将在没有自定义皮肤的情况下启动。"
             };
-            format_reason_hint(&reason, &hint)
+            format_reason_hint(&reason, &hint).into()
         }
     }
 }
@@ -209,15 +209,9 @@ pub fn format_version_info(info: &VersionInfo) -> String {
             En: "Vanilla (No ModLoader)",
             Zh: "Vanilla (无 ModLoader)"
         },
-        Loader::Fabric { loader_version } => {
-            format!("Fabric {}", loader_version)
-        }
-        Loader::Forge { loader_version } => {
-            format!("Forge {}", loader_version)
-        }
-        Loader::NeoForge { loader_version } => {
-            format!("NeoForge {}", loader_version)
-        }
+        Loader::Fabric { loader_version } => format!("Fabric {}", loader_version).into(),
+        Loader::Forge { loader_version } => format!("Forge {}", loader_version).into(),
+        Loader::NeoForge { loader_version } => format!("NeoForge {}", loader_version).into(),
     };
 
     [

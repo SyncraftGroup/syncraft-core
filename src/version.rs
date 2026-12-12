@@ -155,6 +155,10 @@ pub struct Version {
     pub game_args: Vec<String>,
     pub jvm_args: Vec<String>,
     pub files: Vec<ResolvedFile>,
+    /// Whether the version metadata contains `--quickPlayMultiplayer`.
+    /// Rule filtering leaves it out today because the feature flags are empty;
+    /// the launcher appends it explicitly when this is true.
+    pub supports_quick_play_multiplayer: bool,
 }
 
 impl Version {
@@ -246,6 +250,15 @@ impl Version {
         let mut game_args = Vec::<String>::new();
         let mut jvm_args = Vec::<String>::new();
 
+        let supports_quick_play_multiplayer = meta
+            .arguments
+            .as_ref()
+            .is_some_and(|args| args.game.iter().any(argument_has_quick_play_multiplayer))
+            || meta
+                .minecraft_arguments
+                .split_whitespace()
+                .any(|arg| arg == "--quickPlayMultiplayer");
+
         if let Some(args) = meta.arguments {
             for arg in args.game {
                 extend_argument(arg, &ctx, &mut game_args);
@@ -272,6 +285,7 @@ impl Version {
             game_args,
             jvm_args,
             files: Vec::new(),
+            supports_quick_play_multiplayer,
         })
     }
 
@@ -308,6 +322,7 @@ impl Version {
 
         self.game_args.extend(child.game_args);
         self.jvm_args.extend(child.jvm_args);
+        self.supports_quick_play_multiplayer |= child.supports_quick_play_multiplayer;
     }
 
     pub fn files(&self) -> impl Iterator<Item = &ResolvedFile> {
@@ -323,6 +338,22 @@ impl Version {
     pub fn get_java_installation(&self) -> Result<JavaInstallation, Error> {
         java_detect::get_java(self.java_version.unwrap_or(8))
             .ok_or(Error::Other("cannot find java".to_string()))
+    }
+}
+
+fn argument_has_quick_play_multiplayer(arg: &ArgumentMeta) -> bool {
+    fn values_contain(value: &ArgumentValueMeta) -> bool {
+        match value {
+            ArgumentValueMeta::Single(value) => value == "--quickPlayMultiplayer",
+            ArgumentValueMeta::Multiple(values) => {
+                values.iter().any(|value| value == "--quickPlayMultiplayer")
+            }
+        }
+    }
+
+    match arg {
+        ArgumentMeta::Simple(value) => value == "--quickPlayMultiplayer",
+        ArgumentMeta::Complex { value, .. } => values_contain(value),
     }
 }
 

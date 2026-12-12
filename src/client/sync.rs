@@ -353,6 +353,16 @@ pub async fn plan_sync(manifest: &Manifest, game_dir: &Path) -> Result<SyncPlan,
     })
 }
 
+/// Parallel downloads to run: the client override wins over the manifest hint,
+/// which wins over the default. Always clamped to a sane range so downloads
+/// stay parallel but the server is not hammered.
+fn download_concurrency(client: Option<usize>, manifest: Option<u8>) -> usize {
+    client
+        .or(manifest.map(usize::from))
+        .unwrap_or(DEFAULT_DOWNLOAD_CONCURRENCY)
+        .clamp(1, 16)
+}
+
 fn download_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
@@ -375,12 +385,10 @@ pub async fn download_files(
     progress.set_total(plan.to_download.len() as u64);
 
     // Client override > manifest hint > default.
-    let concurrency = client_config()
-        .get()
-        .download_concurrency
-        .or(manifest.download_concurrency.map(usize::from))
-        .unwrap_or(DEFAULT_DOWNLOAD_CONCURRENCY)
-        .clamp(1, 16);
+    let concurrency = download_concurrency(
+        client_config().get().download_concurrency,
+        manifest.download_concurrency,
+    );
 
     let client = download_client();
 
@@ -437,11 +445,13 @@ async fn download_one(
     let hash_hex = expected_hash.to_hex();
     let url = format!("{base}/download/{hash_hex}");
 
+    // Report the path relative to the game directory: file names alone collide
+    // across folders and make a download log hard to read.
     let name = actions
         .first()
-        .and_then(|action| action.rel_path.file_name())
-        .and_then(|name| name.to_str())
-        .unwrap_or("unknown");
+        .map(|action| action.rel_path.display().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let name = name.as_str();
     progress.file_start(name, 0);
 
     let response = client.get(&url).send().await.map_err(Error::Network)?;
@@ -578,6 +588,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn concurrency_prefers_the_client_then_the_manifest() {
+        assert_eq!(download_concurrency(Some(8), Some(2)), 8);
+        assert_eq!(download_concurrency(None, Some(2)), 2);
+        assert_eq!(
+            download_concurrency(None, None),
+            DEFAULT_DOWNLOAD_CONCURRENCY
+        );
+        // Downloads stay parallel out of the box.
+        assert!(download_concurrency(None, None) > 1);
+        // Out-of-range values are clamped into the safe window.
+        assert_eq!(download_concurrency(Some(0), None), 1);
+        assert_eq!(download_concurrency(Some(64), Some(0)), 16);
     }
 
     #[test]
